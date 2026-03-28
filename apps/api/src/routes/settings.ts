@@ -2,6 +2,7 @@ import { Elysia, t } from 'elysia';
 import { db } from '../db';
 import { settings } from '../db/schema';
 import { eq } from 'drizzle-orm';
+import { getSyncInterval, setSyncInterval, getLastSyncTime, type SyncInterval } from '../services/scheduler';
 
 export const settingsRoutes = new Elysia({ prefix: '/settings' })
   .get('/', async () => {
@@ -22,5 +23,20 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
     body: t.Object({
       key: t.String(),
       value: t.String(),
+    })
+  })
+  // 定时同步设置
+  .get('/sync', async () => {
+    const interval = await getSyncInterval();
+    const lastSyncTime = await getLastSyncTime();
+    return { interval, lastSyncTime };
+  })
+  .put('/sync', async ({ body }) => {
+    const { interval } = body;
+    await setSyncInterval(interval as SyncInterval);
+    return { success: true, interval };
+  }, {
+    body: t.Object({
+      interval: t.Union([t.Literal('off'), t.Literal('5min'), t.Literal('15min')]),
     })
   });

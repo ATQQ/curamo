@@ -2,9 +2,11 @@
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Plus, Loader2, Rss, Globe, CheckCircle2, AlertCircle, Trash2, Eye, RefreshCw } from 'lucide-vue-next'
+import { Plus, Loader2, Rss, Globe, CheckCircle2, AlertCircle, Trash2, Eye, RefreshCw, Clock } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import client from '@/api/client'
+
+type SyncInterval = 'off' | '5min' | '15min'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -26,6 +28,15 @@ const isSyncingAll = ref(false)
 const syncingSources = ref<Set<string>>(new Set())
 const deletingSourceId = ref<string | null>(null)
 
+// Scheduler settings
+const syncInterval = ref<SyncInterval>('off')
+const lastSyncTime = ref<string | null>(null)
+const isUpdatingInterval = ref(false)
+
+// codeflicker-fix: Issue-002/omqhsufe4v4b57d9aduy
+// 用户反馈状态
+const updateStatus = ref<'idle' | 'success' | 'error'>('idle')
+
 const newSource = ref({
   name: '',
   url: '',
@@ -41,6 +52,41 @@ const fetchSources = async () => {
     console.error('Failed to fetch sources:', err)
   } finally {
     isLoading.value = false
+  }
+}
+
+const fetchSyncSettings = async () => {
+  try {
+    const { data, error } = await client.settings.sync.get()
+    if (error) throw error
+    if (data) {
+      syncInterval.value = data.interval as SyncInterval
+      lastSyncTime.value = data.lastSyncTime
+    }
+  } catch (err) {
+    console.error('Failed to fetch sync settings:', err)
+  }
+}
+
+const updateSyncInterval = async (interval: SyncInterval) => {
+  isUpdatingInterval.value = true
+  updateStatus.value = 'idle'
+  try {
+    const { error } = await client.settings.sync.put({ interval })
+    if (error) throw error
+    syncInterval.value = interval
+    // codeflicker-fix: Issue-002/omqhsufe4v4b57d9aduy
+    updateStatus.value = 'success'
+    // 3秒后自动清除成功状态
+    setTimeout(() => { updateStatus.value = 'idle' }, 3000)
+  } catch (err) {
+    console.error('Failed to update sync interval:', err)
+    // codeflicker-fix: Issue-002/omqhsufe4v4b57d9aduy
+    updateStatus.value = 'error'
+    // 3秒后自动清除错误状态
+    setTimeout(() => { updateStatus.value = 'idle' }, 3000)
+  } finally {
+    isUpdatingInterval.value = false
   }
 }
 
@@ -116,6 +162,7 @@ const handleDelete = async (id: string, name: string) => {
 
 onMounted(() => {
   fetchSources()
+  fetchSyncSettings()
 })
 </script>
 
@@ -141,6 +188,38 @@ onMounted(() => {
           <Plus class="mr-2 h-4 w-4" />
           {{ $t('sources.addSource') }}
         </Button>
+      </div>
+    </div>
+
+    <!-- Auto Sync Settings -->
+    <div class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+      <div class="flex items-center gap-3 mb-4">
+        <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+          <Clock class="h-5 w-5" />
+        </div>
+        <div>
+          <h3 class="font-semibold text-slate-900">{{ $t('sources.autoSync') }}</h3>
+          <p class="text-sm text-slate-500">{{ $t('sources.autoSyncDesc') }}</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-4">
+        <select 
+          v-model="syncInterval"
+          @change="updateSyncInterval(syncInterval as SyncInterval)"
+          :disabled="isUpdatingInterval"
+          class="flex h-10 w-48 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all disabled:opacity-50"
+        >
+          <option value="off">{{ $t('sources.syncOff') }}</option>
+          <option value="5min">{{ $t('sources.sync5min') }}</option>
+          <option value="15min">{{ $t('sources.sync15min') }}</option>
+        </select>
+        <Loader2 v-if="isUpdatingInterval" class="h-4 w-4 animate-spin text-slate-400" />
+        <!-- codeflicker-fix: Issue-002/omqhsufe4v4b57d9aduy - User feedback UI -->
+        <CheckCircle2 v-else-if="updateStatus === 'success'" class="h-4 w-4 text-emerald-500" />
+        <AlertCircle v-else-if="updateStatus === 'error'" class="h-4 w-4 text-red-500" />
+        <span v-if="lastSyncTime" class="text-sm text-slate-500">
+          {{ $t('sources.lastAutoSync') }}: {{ new Date(lastSyncTime).toLocaleString() }}
+        </span>
       </div>
     </div>
 

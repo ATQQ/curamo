@@ -68,7 +68,13 @@
     "delete": "删除",
     "deleteConfirm": "确定要删除 {name} 吗？",
     "deleting": "删除中...",
-    "view": "查看内容"
+    "view": "查看内容",
+    "autoSync": "定时同步",
+    "autoSyncDesc": "设置自动同步所有订阅源的间隔",
+    "syncOff": "关闭",
+    "sync5min": "每 5 分钟",
+    "sync15min": "每 15 分钟",
+    "lastAutoSync": "上次自动同步"
   },
   "articles": {
     "title": "文章库",

@@ -68,7 +68,13 @@
     "delete": "Delete",
     "deleteConfirm": "Are you sure you want to delete {name}?",
     "deleting": "Deleting...",
-    "view": "View Content"
+    "view": "View Content",
+    "autoSync": "Auto Sync",
+    "autoSyncDesc": "Set the interval for automatic sync of all sources",
+    "syncOff": "Off",
+    "sync5min": "Every 5 minutes",
+    "sync15min": "Every 15 minutes",
+    "lastAutoSync": "Last auto sync"
   },
   "articles": {
     "title": "Articles",
