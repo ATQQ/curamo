@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
-import { ExternalLink, Calendar, CheckSquare, Plus, Loader2, FileText, Languages, Bot, ChevronDown, ChevronUp, RefreshCw, Copy, Check, FileCode, Eye, Settings2 } from 'lucide-vue-next'
+import { ExternalLink, Calendar, CheckSquare, Plus, Loader2, FileText, Languages, Bot, ChevronDown, ChevronUp, RefreshCw, Copy, Check, FileCode, Eye, Settings2, Link2, Rss, Edit3, Trash2, Filter, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import client from '@/api/client'
 import { useRouter, useRoute } from 'vue-router'
@@ -36,6 +36,7 @@ interface Article {
   content?: string | null
   aiSummary?: string | null
   sourceId?: string | null
+  sourceName?: string | null // 来源订阅源名称
   publishedAt: string | Date
   status: 'unread' | 'read' | 'archived'
 }
@@ -55,6 +56,46 @@ const summaryRawMode = ref<Record<string, boolean>>({})
 const copiedSummary = ref<Record<string, boolean>>({})
 const expandedSummary = ref<Record<string, boolean>>({})
 const generatingTasks = ref<Map<string, string>>(new Map()) // articleId -> taskId
+
+// 手动添加文章状态
+const showAddArticle = ref(false)
+const addArticleUrl = ref('')
+const addArticleTitle = ref('')
+const addArticleContent = ref('')
+const isFetchingArticle = ref(false)
+const isSavingArticle = ref(false)
+const fetchError = ref('')
+
+// 筛选状态
+const showFilters = ref(false)
+const filterSourceId = ref('all')
+const filterTitle = ref('')
+const filterYear = ref('')
+const filterMonth = ref('')
+const sourcesList = ref<{id: string; name: string}[]>([])
+const deletingArticleId = ref<string | null>(null)
+
+// 年份列表（当前年份往前5年）
+const yearOptions = computed(() => {
+  const currentYear = new Date().getFullYear()
+  return Array.from({ length: 5 }, (_, i) => currentYear - i)
+})
+
+// 月份列表
+const monthOptions = [
+  { value: '01', label: '1月' },
+  { value: '02', label: '2月' },
+  { value: '03', label: '3月' },
+  { value: '04', label: '4月' },
+  { value: '05', label: '5月' },
+  { value: '06', label: '6月' },
+  { value: '07', label: '7月' },
+  { value: '08', label: '8月' },
+  { value: '09', label: '9月' },
+  { value: '10', label: '10月' },
+  { value: '11', label: '11月' },
+  { value: '12', label: '12月' },
+]
 
 // Poll running tasks
 const checkRunningTasks = async () => {
@@ -248,9 +289,31 @@ const toggleExpandSummary = (article: Article) => {
 
 const fetchArticles = async () => {
   try {
-    const sourceId = route.query.sourceId as string | undefined
+    // 构建筛选参数
+    const params: Record<string, string> = {}
+    
+    if (filterSourceId.value && filterSourceId.value !== 'all') {
+      if (filterSourceId.value === 'manual') {
+        params.sourceId = 'manual'
+      } else {
+        params.sourceId = filterSourceId.value
+      }
+    }
+    
+    if (filterTitle.value.trim()) {
+      params.title = filterTitle.value.trim()
+    }
+    
+    if (filterYear.value) {
+      params.year = filterYear.value
+    }
+    
+    if (filterMonth.value) {
+      params.yearMonth = `${filterYear.value || new Date().getFullYear()}-${filterMonth.value}`
+    }
+    
     const { data, error } = await client.articles.get({
-      query: sourceId ? { sourceId } : undefined
+      query: Object.keys(params).length > 0 ? params : undefined
     })
     if (error) throw error
     if (data) {
@@ -270,6 +333,44 @@ const fetchArticles = async () => {
     console.error('Failed to fetch articles:', err)
   } finally {
     isLoading.value = false
+  }
+}
+
+// 获取订阅源列表用于筛选
+const fetchSourcesList = async () => {
+  try {
+    const { data } = await client.sources.get()
+    if (data) {
+      sourcesList.value = data as {id: string; name: string}[]
+    }
+  } catch (err) {
+    console.error('Failed to fetch sources:', err)
+  }
+}
+
+// 清除筛选
+const clearFilters = () => {
+  filterSourceId.value = 'all'
+  filterTitle.value = ''
+  filterYear.value = ''
+  filterMonth.value = ''
+  fetchArticles()
+}
+
+// 删除文章
+const handleDeleteArticle = async (id: string) => {
+  if (!confirm(t('articles.deleteConfirm') || '确定要删除这篇文章吗？')) return
+  
+  deletingArticleId.value = id
+  try {
+    const { error } = await (client.articles as any)({ id }).delete()
+    if (error) throw error
+    
+    articles.value = articles.value.filter(a => a.id !== id)
+  } catch (err) {
+    console.error('Failed to delete article:', err)
+  } finally {
+    deletingArticleId.value = null
   }
 }
 
@@ -314,12 +415,81 @@ const createDraftTask = async () => {
 onMounted(() => {
   fetchArticles()
   fetchSettings()
+  fetchSourcesList()
   checkRunningTasks()
   setInterval(() => {
     pollTasks()
     checkRunningTasks()
   }, 3000)
 })
+
+// 手动添加文章 - 从 URL 解析
+const fetchArticleFromUrl = async () => {
+  if (!addArticleUrl.value.trim()) return
+  
+  isFetchingArticle.value = true
+  fetchError.value = ''
+  
+  try {
+    const { data, error } = await (client.articles as any).fetch.post({ url: addArticleUrl.value })
+    if (error) throw error
+    
+    if (data && data.success) {
+      addArticleTitle.value = data.title
+      addArticleContent.value = data.content
+    } else {
+      fetchError.value = data?.error || 'Failed to parse article'
+    }
+  } catch (err: any) {
+    console.error('Failed to fetch article:', err)
+    fetchError.value = err.message || 'Failed to parse article'
+  } finally {
+    isFetchingArticle.value = false
+  }
+}
+
+// 保存手动添加的文章
+const saveManualArticle = async () => {
+  if (!addArticleUrl.value.trim() || !addArticleTitle.value.trim()) return
+  
+  isSavingArticle.value = true
+  
+  try {
+    const { data, error } = await (client.articles as any).manual.post({
+      url: addArticleUrl.value,
+      title: addArticleTitle.value,
+      content: addArticleContent.value,
+    })
+    
+    if (error) throw error
+    
+    if (data && data.success) {
+      // 添加到列表开头
+      articles.value.unshift(data.article as Article)
+      // 关闭弹窗并重置
+      showAddArticle.value = false
+      addArticleUrl.value = ''
+      addArticleTitle.value = ''
+      addArticleContent.value = ''
+      fetchError.value = ''
+    } else {
+      fetchError.value = data?.error || 'Failed to save article'
+    }
+  } catch (err: any) {
+    console.error('Failed to save article:', err)
+    fetchError.value = err.message || 'Failed to save article'
+  } finally {
+    isSavingArticle.value = false
+  }
+}
+
+// 重置添加文章表单
+const resetAddArticle = () => {
+  addArticleUrl.value = ''
+  addArticleTitle.value = ''
+  addArticleContent.value = ''
+  fetchError.value = ''
+}
 </script>
 
 <template>
@@ -331,6 +501,14 @@ onMounted(() => {
         <p class="text-slate-500 mt-1">{{ t('articles.subtitle') }}</p>
       </div>
       <div class="flex items-center gap-3">
+        <Button 
+          @click="showAddArticle = true" 
+          class="bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
+        >
+          <Plus class="mr-2 h-4 w-4" />
+          {{ t('articles.addArticle') || 'Add Article' }}
+        </Button>
+        
         <Button 
           v-if="isSelectionMode && selectedArticles.size > 0" 
           @click="createDraftTask" 
@@ -350,6 +528,82 @@ onMounted(() => {
           <CheckSquare class="mr-2 h-4 w-4" />
           {{ isSelectionMode ? t('articles.cancelSelection') : t('articles.selectArticles') }}
         </Button>
+      </div>
+    </div>
+    
+    <!-- Filters -->
+    <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div class="flex items-center justify-between mb-3">
+        <div class="flex items-center gap-2">
+          <Filter class="h-4 w-4 text-slate-400" />
+          <span class="text-sm font-medium text-slate-700">{{ t('articles.filters') || '筛选' }}</span>
+        </div>
+        <Button 
+          v-if="filterSourceId !== 'all' || filterTitle || filterYear || filterMonth"
+          variant="ghost" 
+          size="sm"
+          @click="clearFilters"
+          class="h-7 text-xs text-slate-500 hover:text-red-600"
+        >
+          <X class="mr-1 h-3 w-3" />
+          {{ t('articles.clearFilters') || '清除筛选' }}
+        </Button>
+      </div>
+      <div class="grid gap-4 md:grid-cols-4">
+        <!-- 订阅源筛选 -->
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">{{ t('articles.source') || '来源' }}</label>
+          <select 
+            v-model="filterSourceId"
+            @change="fetchArticles"
+            class="w-full h-9 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+          >
+            <option value="all">{{ t('articles.allSources') || '全部来源' }}</option>
+            <option value="manual">{{ t('articles.manualAdd') || '手动添加' }}</option>
+            <option v-for="source in sourcesList" :key="source.id" :value="source.id">
+              {{ source.name }}
+            </option>
+          </select>
+        </div>
+        
+        <!-- 标题搜索 -->
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">{{ t('articles.title') || '标题' }}</label>
+          <input 
+            v-model="filterTitle"
+            type="text"
+            :placeholder="t('articles.searchTitle') || '搜索标题...'"
+            @input="fetchArticles"
+            class="w-full h-9 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+          />
+        </div>
+        
+        <!-- 年份筛选 -->
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">{{ t('articles.year') || '年份' }}</label>
+          <select 
+            v-model="filterYear"
+            @change="fetchArticles"
+            class="w-full h-9 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+          >
+            <option value="">{{ t('articles.allYears') || '全部年份' }}</option>
+            <option v-for="year in yearOptions" :key="year" :value="String(year)">{{ year }}</option>
+          </select>
+        </div>
+        
+        <!-- 月份筛选 -->
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">{{ t('articles.month') || '月份' }}</label>
+          <select 
+            v-model="filterMonth"
+            @change="fetchArticles"
+            :disabled="!filterYear"
+            class="w-full h-9 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:opacity-50"
+          >
+            <option value="">{{ t('articles.allMonths') || '全部月份' }}</option>
+            <option v-for="month in monthOptions" :key="month.value" :value="month.value">{{ month.label }}</option>
+          </select>
+        </div>
       </div>
     </div>
 
@@ -388,8 +642,12 @@ onMounted(() => {
 
         <div class="flex-1 min-w-0">
           <div class="flex items-center gap-2 mb-1.5">
-            <span class="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
-              {{ t('articles.news') }}
+            <!-- 来源订阅源 -->
+            <span class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium"
+              :class="article.sourceId ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'">
+              <Rss v-if="article.sourceId" class="mr-1 h-3 w-3" />
+              <Edit3 v-else class="mr-1 h-3 w-3" />
+              {{ article.sourceName || t('articles.manualAdd') || '手动添加' }}
             </span>
             <span class="text-xs text-slate-400 flex items-center">
               <Calendar class="mr-1 h-3 w-3" />
@@ -470,6 +728,19 @@ onMounted(() => {
               <ExternalLink class="mr-1 h-3 w-3" />
               {{ t('articles.readOriginal') }}
             </a>
+            
+            <!-- 删除按钮 -->
+            <Button 
+              size="sm" 
+              variant="ghost" 
+              class="h-7 px-2 text-xs text-slate-400 hover:text-red-600 hover:bg-red-50"
+              @click.stop="handleDeleteArticle(article.id)"
+              :disabled="deletingArticleId === article.id"
+            >
+              <Loader2 v-if="deletingArticleId === article.id" class="mr-1 h-3 w-3 animate-spin" />
+              <Trash2 v-else class="mr-1 h-3 w-3" />
+              {{ t('articles.delete') || '删除' }}
+            </Button>
           </div>
 
           <!-- AI Summary Section -->
@@ -609,6 +880,86 @@ onMounted(() => {
           <Button @click="confirmSummary" class="bg-emerald-600 hover:bg-emerald-700 text-white">
             <Bot class="mr-2 h-4 w-4" />
             {{ t('articles.summarize') || 'Summarize' }}
+          </Button>
+        </div>
+      </div>
+    </div>
+    
+    <!-- Add Article Modal -->
+    <div v-if="showAddArticle" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4" @click.self="showAddArticle = false">
+      <div class="w-full max-w-2xl bg-white rounded-xl shadow-xl p-6 space-y-6 animate-in fade-in zoom-in-95 duration-200">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xl font-semibold text-slate-900">{{ t('articles.addArticle') || 'Add Article' }}</h2>
+          <Button variant="ghost" size="icon" @click="showAddArticle = false; resetAddArticle()" class="h-8 w-8 rounded-full">
+            <span class="sr-only">Close</span>
+            <span class="text-xl">×</span>
+          </Button>
+        </div>
+        
+        <div class="space-y-4">
+          <!-- URL Input -->
+          <div class="space-y-2">
+            <label class="text-sm font-medium text-slate-700">{{ t('articles.articleUrl') || 'Article URL' }}</label>
+            <div class="flex gap-2">
+              <input 
+                v-model="addArticleUrl"
+                type="url" 
+                :placeholder="t('articles.urlPlaceholder') || 'https://example.com/article'"
+                class="flex-1 h-10 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all"
+              />
+              <Button 
+                @click="fetchArticleFromUrl" 
+                :disabled="isFetchingArticle || !addArticleUrl.trim()"
+                variant="outline"
+                class="shrink-0"
+              >
+                <Loader2 v-if="isFetchingArticle" class="mr-2 h-4 w-4 animate-spin" />
+                <Link2 v-else class="mr-2 h-4 w-4" />
+                {{ isFetchingArticle ? (t('articles.fetching') || 'Fetching...') : (t('articles.parse') || 'Parse') }}
+              </Button>
+            </div>
+          </div>
+          
+          <!-- Error Message -->
+          <div v-if="fetchError" class="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-600">
+            {{ fetchError }}
+          </div>
+          
+          <!-- Title Preview -->
+          <div class="space-y-2">
+            <label class="text-sm font-medium text-slate-700">{{ t('articles.title') || 'Title' }}</label>
+            <input 
+              v-model="addArticleTitle"
+              type="text" 
+              :placeholder="t('articles.titlePlaceholder') || 'Article title'"
+              class="w-full h-10 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all"
+            />
+          </div>
+          
+          <!-- Content Preview -->
+          <div class="space-y-2">
+            <label class="text-sm font-medium text-slate-700">{{ t('articles.content') || 'Content' }}</label>
+            <textarea 
+              v-model="addArticleContent"
+              rows="8"
+              :placeholder="t('articles.contentPlaceholder') || 'Article content will appear here after parsing...'"
+              class="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all resize-none"
+            ></textarea>
+            <p class="text-xs text-slate-400">{{ t('articles.contentHint') || 'Content is automatically extracted from the URL. You can edit it manually.' }}</p>
+          </div>
+        </div>
+        
+        <div class="flex justify-end gap-3 pt-4 border-t border-slate-100">
+          <Button variant="ghost" @click="showAddArticle = false; resetAddArticle()">
+            {{ t('common.cancel') || 'Cancel' }}
+          </Button>
+          <Button 
+            @click="saveManualArticle" 
+            :disabled="isSavingArticle || !addArticleUrl.trim() || !addArticleTitle.trim()"
+            class="bg-emerald-600 hover:bg-emerald-700 text-white"
+          >
+            <Loader2 v-if="isSavingArticle" class="mr-2 h-4 w-4 animate-spin" />
+            {{ isSavingArticle ? (t('articles.saving') || 'Saving...') : (t('articles.saveArticle') || 'Save Article') }}
           </Button>
         </div>
       </div>

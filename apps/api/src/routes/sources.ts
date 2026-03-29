@@ -33,8 +33,9 @@ export const sourcesRoutes = new Elysia({ prefix: '/sources' })
     return { success: true, message: 'Sync completed for all sources', count: allSources.length };
   })
   .delete('/:id', async ({ params: { id } }) => {
-    // Delete associated articles first
-    await db.delete(articles).where(eq(articles.sourceId, id));
+    // 不删除关联的文章，而是将文章的 sourceId 设为 null
+    // 这样文章可以独立存在
+    await db.update(articles).set({ sourceId: null }).where(eq(articles.sourceId, id));
     
     // Delete the source
     const result = await db.delete(sources).where(eq(sources.id, id)).returning();
@@ -43,7 +44,7 @@ export const sourcesRoutes = new Elysia({ prefix: '/sources' })
       throw new Error('Source not found');
     }
     
-    return { success: true, message: 'Source deleted' };
+    return { success: true, message: 'Source deleted, articles preserved' };
   })
   .post('/:id/sync', async ({ params: { id } }) => {
     const source = await db.select().from(sources).where(eq(sources.id, id)).get();
