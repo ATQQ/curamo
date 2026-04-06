@@ -4,68 +4,7 @@ import { articles, settings, templates, asyncTasks, sources } from '../db/schema
 import { eq, desc, like, and, gte, lte, sql } from 'drizzle-orm';
 import { agentService } from '../agent/service';
 import { parseArticleFromUrl } from '../services/article-parser';
-
-async function runSummarizeTask(taskId: string, articleId: string, options: any) {
-  try {
-    await db.update(asyncTasks).set({ status: 'processing' }).where(eq(asyncTasks.id, taskId));
-
-    const article = await db.select().from(articles).where(eq(articles.id, articleId)).get();
-    if (!article) throw new Error('Article not found');
-
-    let targetLang = options.targetLang;
-    if (!targetLang) {
-      const setting = await db.select().from(settings).where(eq(settings.key, 'target_language')).get();
-      targetLang = setting?.value || 'Chinese';
-    }
-
-    let templateContent = undefined;
-    let extraPrompt = options.extraPrompt;
-    
-    if (options.templateId) {
-      const template = await db.select().from(templates).where(eq(templates.id, options.templateId)).get();
-      if (template) {
-        templateContent = template.contentPattern;
-        if (template.prompt) {
-          extraPrompt = extraPrompt ? `${template.prompt}\n\n${extraPrompt}` : template.prompt;
-        }
-      }
-    }
-
-    let contentToUse = article.content || undefined;
-    if (options.refetchContent) {
-      console.log(`[Summarize] Refetching content for article ${articleId}`);
-      const freshContent = await agentService.fetchArticleContent(article.url);
-      if (freshContent) {
-        contentToUse = freshContent;
-        await db.update(articles)
-          .set({ content: freshContent })
-          .where(eq(articles.id, articleId));
-      }
-    }
-
-    const summary = await agentService.summarizeContent(
-      article.url, 
-      contentToUse, 
-      targetLang,
-      templateContent,
-      extraPrompt
-    );
-    
-    await db.update(articles)
-      .set({ aiSummary: summary })
-      .where(eq(articles.id, articleId));
-
-    await db.update(asyncTasks)
-      .set({ status: 'completed', result: { summary } })
-      .where(eq(asyncTasks.id, taskId));
-      
-  } catch (error: any) {
-    console.error(`Task ${taskId} failed:`, error);
-    await db.update(asyncTasks)
-      .set({ status: 'failed', error: error.message })
-      .where(eq(asyncTasks.id, taskId));
-  }
-}
+import { taskQueue } from '../services/task-queue';
 
 export const articlesRoutes = new Elysia({ prefix: '/articles' })
   .post('/:id/translate', async ({ params: { id }, body }) => {
@@ -97,14 +36,37 @@ export const articlesRoutes = new Elysia({ prefix: '/articles' })
     const article = await db.select().from(articles).where(eq(articles.id, id)).get();
     if (!article) throw new Error('Article not found');
 
+    // 创建任务记录
     const [task] = await db.insert(asyncTasks).values({
       type: 'summarize',
       status: 'pending',
-      payload: { articleId: id, ...body }
+      payload: { 
+        articleId: id, 
+        options: {
+          targetLang: body.targetLang,
+          templateId: body.templateId,
+          extraPrompt: body.extraPrompt,
+          refetchContent: body.refetchContent
+        }
+      }
     }).returning();
 
-    // Trigger async processing (fire and forget)
-    runSummarizeTask(task.id, id, body);
+    // 添加到任务队列（会自动检查重复）
+    const result = await taskQueue.addTask(task.id, 'summarize', {
+      articleId: id,
+      options: {
+        targetLang: body.targetLang,
+        templateId: body.templateId,
+        extraPrompt: body.extraPrompt,
+        refetchContent: body.refetchContent
+      }
+    }, 5);
+
+    if (!result.added) {
+      // 如果任务已存在，删除刚创建的记录
+      await db.delete(asyncTasks).where(eq(asyncTasks.id, task.id));
+      return { taskId: null, status: 'duplicate', message: result.reason };
+    }
     
     return { taskId: task.id, status: 'pending' };
   }, {

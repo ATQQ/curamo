@@ -43,6 +43,20 @@
       "idle": "Idle",
       "online": "Online",
       "connected": "Connected"
+    },
+    "queue": {
+      "title": "AI Task Queue",
+      "processing": "Processing",
+      "pending": "Pending",
+      "tasks": " tasks",
+      "empty": "Queue is empty, no pending tasks",
+      "error": "Warning: Multiple tasks processing simultaneously",
+      "running": "Running Tasks",
+      "inProgress": " in progress",
+      "summarizeTasks": "Article Summarization Tasks",
+      "viewHistory": "View Task History",
+      "cancel": "Cancel Task",
+      "cancelSuccess": "Task cancelled"
     }
   },
   "sources": {

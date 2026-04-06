@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { ref, onMounted, computed, onUnmounted } from 'vue'
 import { Button } from '@/components/ui/button'
-import { Plus, ArrowUpRight, Clock, FileText, CheckCircle2, Rss, Loader2 } from 'lucide-vue-next'
+import { Plus, ArrowUpRight, Clock, FileText, CheckCircle2, Rss, Loader2, ListOrdered, AlertCircle, X } from 'lucide-vue-next'
 import client from '@/api/client'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import TaskStatusModal from '@/components/TaskStatusModal.vue'
+
+const { t } = useI18n()
 
 const router = useRouter()
 
@@ -27,6 +30,16 @@ const modalType = ref('')
 const modalTitle = ref('')
 let statusInterval: any = null
 
+// 队列状态
+const queueStatus = ref({
+  queueLength: 0,
+  processing: false,
+  currentTask: null as { taskId: string; type: string } | null,
+  pendingCount: 0,
+  processingCount: 0,
+  queuedTasks: [] as any[]
+})
+
 const groupedTasks = computed(() => {
   const groups: Record<string, number> = {}
   runningTasks.value.forEach(task => {
@@ -43,6 +56,22 @@ const openTaskModal = (type: string, title: string) => {
   modalType.value = type
   modalTitle.value = title
   showModal.value = true
+}
+
+// 取消任务
+const cancellingTaskId = ref<string | null>(null)
+
+const handleCancelTask = async (taskId: string) => {
+  cancellingTaskId.value = taskId
+  try {
+    await (client['async-tasks'] as any).queue({ taskId }).delete()
+    // 刷新状态
+    await checkSystemStatus()
+  } catch (e) {
+    console.error('Failed to cancel task:', e)
+  } finally {
+    cancellingTaskId.value = null
+  }
 }
 
 const recentTasks = ref<any[]>([])
@@ -68,6 +97,16 @@ const checkSystemStatus = async () => {
        query: { status: 'processing', limit: '50' }
     })
     if (data) runningTasks.value = data
+  } catch (e) {
+    console.error(e)
+  }
+  
+  // Fetch queue status
+  try {
+    const { data } = await (client['async-tasks'] as any).queue.status.get()
+    if (data) {
+      queueStatus.value = data
+    }
   } catch (e) {
     console.error(e)
   }
@@ -237,7 +276,7 @@ onUnmounted(() => {
       <div class="col-span-3 rounded-xl border border-border/50 bg-card text-card-foreground shadow-sm">
         <div class="p-6 pb-3">
            <h3 class="text-lg font-semibold leading-none tracking-tight">{{ $t('dashboard.systemStatus.title') }}</h3>
-           <p class="text-sm text-muted-foreground mt-1.5">系统状态概览</p>
+           <p class="text-sm text-muted-foreground mt-1.5">{{ $t('dashboard.systemStatus.engine') }}</p>
         </div>
         <div class="p-6 pt-0 space-y-4">
           <div v-for="(status, key) in systemStatus" :key="key" class="flex items-center justify-between">
@@ -246,27 +285,68 @@ onUnmounted(() => {
                 <span>{{ status.label }}</span>
              </div>
              <span class="text-xs font-medium" :class="status.online ? 'text-emerald-600' : 'text-red-600'">
-                {{ status.online ? '在线' : '离线' }}
+                {{ status.online ? $t('dashboard.systemStatus.online') : $t('dashboard.systemStatus.idle') }}
              </span>
+          </div>
+
+          <!-- AI Task Queue -->
+          <div class="pt-4 border-t">
+            <div class="flex items-center gap-2 mb-3">
+              <ListOrdered class="h-4 w-4 text-blue-500" />
+              <span class="text-sm font-medium">{{ $t('dashboard.queue.title') || 'AI 任务队列' }}</span>
+            </div>
+            
+            <!-- Queue Status -->
+            <div class="space-y-2 text-sm">
+              <!-- Current Task -->
+              <div v-if="queueStatus.processing && queueStatus.currentTask" class="flex items-center justify-between p-2 rounded-lg bg-blue-50 border border-blue-100">
+                <div class="flex items-center gap-2">
+                  <Loader2 class="h-4 w-4 text-blue-500 animate-spin" />
+                  <span class="text-blue-700">{{ $t('dashboard.queue.processing') || '处理中' }}</span>
+                </div>
+                <span class="text-xs text-blue-600 font-mono">{{ queueStatus.currentTask.taskId.substring(0, 8) }}</span>
+              </div>
+              
+              <!-- Pending Tasks -->
+              <div v-if="queueStatus.pendingCount > 0" class="flex items-center justify-between p-2 rounded-lg bg-amber-50 border border-amber-100">
+                <div class="flex items-center gap-2">
+                  <Clock class="h-4 w-4 text-amber-500" />
+                  <span class="text-amber-700">{{ $t('dashboard.queue.pending') || '等待中' }}</span>
+                </div>
+                <span class="text-xs text-amber-600 font-semibold">{{ queueStatus.pendingCount }} {{ $t('dashboard.queue.tasks') || '个任务' }}</span>
+              </div>
+              
+              <!-- Empty Queue -->
+              <div v-if="!queueStatus.processing && queueStatus.pendingCount === 0" class="flex items-center justify-center p-2 rounded-lg bg-slate-50 border border-slate-100 text-slate-500 text-xs">
+                <CheckCircle2 class="h-4 w-4 mr-1 text-slate-400" />
+                {{ $t('dashboard.queue.empty') || '队列为空，无待处理任务' }}
+              </div>
+              
+              <!-- Error indicator -->
+              <div v-if="queueStatus.processingCount > 1" class="flex items-center gap-2 p-2 rounded-lg bg-red-50 border border-red-100 text-red-600 text-xs">
+                <AlertCircle class="h-4 w-4" />
+                {{ $t('dashboard.queue.error') || '检测到异常：多个任务同时处理中' }}
+              </div>
+            </div>
           </div>
 
           <!-- Async Tasks -->
           <div v-if="runningTasks.length > 0" class="pt-4 border-t space-y-2">
-             <div class="text-xs font-semibold text-muted-foreground">正在运行的任务</div>
+             <div class="text-xs font-semibold text-muted-foreground">{{ $t('dashboard.queue.running') || '正在运行的任务' }}</div>
              <div v-for="taskGroup in groupedTasks" :key="taskGroup.type" 
                   class="flex items-center justify-between text-sm py-1 cursor-pointer hover:bg-muted/50 rounded px-1 group"
                   @click="openTaskModal(taskGroup.type, taskGroup.title)">
                 <span class="truncate max-w-[150px] group-hover:text-primary transition-colors">{{ taskGroup.title }}</span>
                 <span class="text-xs text-blue-500 flex items-center gap-1">
                    <Loader2 class="h-3 w-3 animate-spin" />
-                   {{ taskGroup.count }}个进行中
+                   {{ taskGroup.count }}{{ $t('dashboard.queue.inProgress') || '个进行中' }}
                 </span>
              </div>
           </div>
           
           <div class="pt-2">
-            <Button variant="ghost" size="sm" class="w-full text-xs h-7" @click="openTaskModal('summarize', '文章总结任务')">
-               查看任务历史
+            <Button variant="ghost" size="sm" class="w-full text-xs h-7" @click="openTaskModal('summarize', $t('dashboard.queue.summarizeTasks') || '文章总结任务')">
+               {{ $t('dashboard.queue.viewHistory') || '查看任务历史' }}
             </Button>
          </div>
         </div>

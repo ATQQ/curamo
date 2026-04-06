@@ -3,6 +3,7 @@ import { cors } from '@elysiajs/cors'
 import { swagger } from '@elysiajs/swagger'
 import { routes } from './routes'
 import { initScheduler } from './services/scheduler'
+import { taskQueue } from './services/task-queue'
 
 const app = new Elysia()
   .use(cors())
@@ -17,5 +18,8 @@ console.log(
 
 // Initialize scheduler on startup
 initScheduler().catch(console.error)
+
+// Recover pending tasks on startup
+taskQueue.recoverPendingTasks().catch(console.error)
 
 export type App = typeof app
